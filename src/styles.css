@@ -1131,6 +1131,71 @@ button:disabled {
   margin-bottom: 2px;
 }
 
+.subpage .page-title-row {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  padding: 20px;
+  background:
+    radial-gradient(ellipse at 92% 10%, rgb(77 255 3 / 8%), transparent 42%),
+    linear-gradient(145deg, var(--surface-card), var(--surface-raised));
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+}
+
+.subpage .page-title-row::before {
+  position: absolute;
+  inset: 0 0 auto;
+  height: 3px;
+  background: linear-gradient(90deg, var(--gradient-green), var(--gradient-cyan));
+  content: "";
+}
+
+.subpage .page-title-row > * {
+  position: relative;
+  z-index: 1;
+}
+
+.subpage-notes .page-title-row::before,
+.subpage-quiz .page-title-row::before {
+  background: linear-gradient(90deg, var(--gradient-blue), var(--gradient-pink));
+}
+
+.subpage-settings .page-title-row::before {
+  background: linear-gradient(90deg, var(--gradient-amber), var(--gradient-pink));
+}
+
+.subpage-materials .library-card,
+.subpage-notes .note-card {
+  position: relative;
+  overflow: hidden;
+  transition: transform 180ms ease, border-color 180ms ease, box-shadow 180ms ease;
+}
+
+.subpage-materials .library-card::before,
+.subpage-notes .note-card::before {
+  position: absolute;
+  inset: 0 0 auto;
+  height: 3px;
+  background: linear-gradient(90deg, var(--gradient-green), var(--gradient-cyan));
+  content: "";
+}
+
+.subpage-materials .library-card:nth-child(3n + 2)::before {
+  background: linear-gradient(90deg, var(--gradient-blue), var(--gradient-pink));
+}
+
+.subpage-materials .library-card:nth-child(3n)::before {
+  background: linear-gradient(90deg, var(--gradient-amber), var(--gradient-pink));
+}
+
+.subpage-materials .library-card:hover,
+.subpage-notes .note-card:hover {
+  transform: translateY(-2px);
+  border-color: var(--border-strong);
+  box-shadow: 0 12px 28px rgb(0 0 0 / 18%);
+}
+
 .flashcards-heading-actions {
   display: flex;
   align-items: center;
