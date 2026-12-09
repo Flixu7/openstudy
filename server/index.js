@@ -15,7 +15,7 @@ let model = 'gpt-4o-mini';
 app.use(express.json({ limit: '1mb' }));
 
 app.get('/api/status', (_req, res) => {
-  res.json({ configured: Boolean(apiKey), provider, model, apiBaseUrl });
+  res.json({ configured: Boolean(apiKey), provider, model, apiBaseUrl, canReuseKey: true });
 });
 
 app.post('/api/config', (req, res) => {
@@ -37,16 +37,16 @@ app.post('/api/config', (req, res) => {
   if (!['http:', 'https:'].includes(parsedUrl.protocol) || (parsedUrl.protocol === 'http:' && !isLoopback) || !requestedModel.trim()) {
     return res.status(400).json({ error: 'Podaj model i adres HTTPS. HTTP jest dozwolone tylko dla localhost.' });
   }
-  apiKey = key.trim();
+  if (key.trim()) apiKey = key.trim();
   provider = requestedProvider;
   apiBaseUrl = `${parsedUrl.origin}${parsedUrl.pathname.replace(/\/+$/, '')}`.replace(/\/+$/, '');
   model = requestedModel.trim();
-  res.json({ configured: Boolean(apiKey), provider, model, apiBaseUrl });
+  res.json({ configured: Boolean(apiKey), provider, model, apiBaseUrl, canReuseKey: true });
 });
 
 app.delete('/api/config', (_req, res) => {
   apiKey = '';
-  res.json({ configured: false, provider, model, apiBaseUrl });
+  res.json({ configured: false, provider, model, apiBaseUrl, canReuseKey: true });
 });
 
 function normalizeText(text) {

@@ -27,7 +27,7 @@ To migrate this Vite app to shadcn/ui, run `npx shadcn@latest init` and configur
 
 ## Data and files
 
-Materials, notes, flashcards, and quiz questions are stored in this browser's local storage. PDF text extraction runs in the browser. Use **Export** in the library or settings to download a JSON backup. Supported imports: PDF, TXT, Markdown, and CSV.
+Materials, notes, flashcards, and quiz questions are stored in this browser's local storage. PDF text extraction runs in the browser. Use **Export** in the library or settings to download a JSON backup. Supported material imports: PDF, TXT, Markdown, and CSV. Import Quizlet sets from the flashcards page by pasting or loading the set's tab-separated (or CSV) export; imports stay in the browser and do not connect to Quizlet.
 
 ## Production build
 

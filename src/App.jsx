@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ArrowDownToLine, ArrowLeft, ArrowRight, BookOpen, Check, ChevronDown, CircleHelp,
+  ArrowDownToLine, ArrowLeft, ArrowRight, BookOpen, Check, CircleHelp,
   FileText, Flame, FolderOpen, GraduationCap, Layers3, Menu, NotebookPen, Pencil, Plus, Search,
   Settings, Sparkles, Upload, X,
 } from 'lucide-react';
 import * as pdfjsLib from 'pdfjs-dist';
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import { GradientCardShowcase, StudyHero } from './components/ui/hero.jsx';
+import { parseQuizletExport } from './lib/quizlet.js';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = workerUrl;
 const STORAGE_KEY = 'openstudy.workspace.v1';
@@ -58,7 +59,7 @@ function getProvider(status) {
 export default function App() {
   const [workspace, setWorkspace] = useState(readWorkspace);
   const [page, setPage] = useState('home');
-  const [apiStatus, setApiStatus] = useState({ configured: false, provider: 'openai-compatible', model: 'gpt-4o-mini', apiBaseUrl: 'https://api.openai.com/v1' });
+  const [apiStatus, setApiStatus] = useState({ configured: false, provider: 'openai-compatible', model: 'gpt-4o-mini', apiBaseUrl: 'https://api.openai.com/v1', canReuseKey: false });
   const [activeMaterialId, setActiveMaterialId] = useState(workspace.activeMaterialId);
   const [toast, setToast] = useState('');
   const [generating, setGenerating] = useState('');
@@ -78,7 +79,11 @@ export default function App() {
   const [settingsBusy, setSettingsBusy] = useState(false);
   const [editingItem, setEditingItem] = useState(null);
   const [editForm, setEditForm] = useState({});
+  const [quizletImportOpen, setQuizletImportOpen] = useState(false);
+  const [quizletText, setQuizletText] = useState('');
+  const [quizletError, setQuizletError] = useState('');
   const fileInput = useRef(null);
+  const quizletFileInput = useRef(null);
   const textInput = useRef(null);
 
   useEffect(() => { localStorage.setItem(STORAGE_KEY, JSON.stringify(workspace)); }, [workspace]);
@@ -106,6 +111,7 @@ export default function App() {
   const currentCard = dueCards.length ? dueCards[cardIndex % dueCards.length] : null;
   const nextCardDue = workspace.cards.map((card) => new Date(card.dueAt)).filter((date) => !Number.isNaN(date.getTime())).sort((a, b) => a - b)[0];
   const currentQuestion = workspace.questions.length ? workspace.questions[quizIndex % workspace.questions.length] : null;
+  const canReuseApiKey = apiStatus.canReuseKey && apiStatus.configured && settingsProvider === apiStatus.provider;
   const lastActivity = useMemo(() => [...workspace.notes, ...workspace.cards, ...workspace.questions]
     .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt)).slice(0, 4), [workspace]);
 
@@ -215,7 +221,45 @@ export default function App() {
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url; link.download = 'openstudy-materialy.json'; link.click();
-    URL.revokeObjectURL(url);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+  async function loadQuizletFile(event) {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    try {
+      if (file.size > 2_000_000) throw new Error('Plik eksportu nie może przekraczać 2 MB.');
+      setQuizletText(await file.text());
+      setQuizletError('');
+    } catch (error) {
+      setQuizletError(getErrorMessage(error));
+    } finally {
+      event.target.value = '';
+    }
+  }
+  function importQuizletCards(event) {
+    event.preventDefault();
+    try {
+      const importedCards = parseQuizletExport(quizletText);
+      const now = new Date().toISOString();
+      const cards = importedCards.map(({ front, back }) => ({
+        id: makeId(),
+        front,
+        back,
+        createdAt: now,
+        dueAt: now,
+        intervalDays: 0,
+        ease: 2.5,
+      }));
+      updateWorkspace((old) => ({ ...old, cards: [...cards, ...old.cards] }));
+      setCardIndex(0);
+      setShowAnswer(false);
+      setQuizletImportOpen(false);
+      setQuizletText('');
+      setQuizletError('');
+      setToast(`Zaimportowano ${cards.length} fiszek z Quizlet.`);
+    } catch (error) {
+      setQuizletError(getErrorMessage(error));
+    }
   }
   function removeMaterial(id) {
     updateWorkspace((old) => {
@@ -275,7 +319,7 @@ export default function App() {
         <div className="sidebar-bottom">
           <div className="study-tip"><div className="tip-icon"><Sparkles size={16} /></div><strong>AI tylko na żądanie</strong><span>Wywoływane przy tworzeniu notatek, fiszek i quizów.</span></div>
           <button className={`nav-item ${page === 'settings' ? 'active' : ''}`} onClick={() => { setPage('settings'); setMobileNav(false); }}><Settings size={18} /><span>Ustawienia</span></button>
-          <div className="profile"><div className="avatar">O</div><div><strong>Moje OpenStudy</strong><span>Osobista przestrzeń</span></div><ChevronDown size={16} className="profile-chevron" /></div>
+          <div className="profile"><div className="avatar">O</div><div><strong>Moje OpenStudy</strong><span>Osobista przestrzeń</span></div></div>
         </div>
       </aside>
       {mobileNav && <button className="nav-backdrop" onClick={() => setMobileNav(false)} aria-label="Zamknij menu" />}
@@ -312,20 +356,118 @@ export default function App() {
             <div className="library-toolbar"><div className="search-field"><Search size={17} /><input placeholder="Szukaj w materiałach..." value={query} onChange={(event) => setQuery(event.target.value)} /></div><button className="button button-outline" onClick={exportWorkspace}><ArrowDownToLine size={16} /> Eksportuj</button></div>
             {visibleMaterials.length ? <div className="library-grid">{visibleMaterials.map((material) => <article className={`library-card ${activeMaterialId === material.id ? 'selected' : ''}`} key={material.id}><div className="library-card-top"><div className="doc-icon large"><FileText size={20} /></div><button className="icon-button remove-button" onClick={() => removeMaterial(material.id)} aria-label={`Usuń ${material.title}`}><X size={16} /></button></div><h3>{material.title}</h3><p>{material.content.slice(0, 150)}{material.content.length > 150 ? '…' : ''}</p><div className="library-card-meta"><span>{material.kind}</span><span>{formatDate(material.createdAt)}</span><span>{material.content.length.toLocaleString('pl-PL')} znaków</span></div><button className="button button-outline full-width" onClick={() => { setActiveMaterialId(material.id); updateWorkspace((old) => ({ ...old, activeMaterialId: material.id })); }}>Użyj do nauki <ArrowRight size={15} /></button></article>)}</div> : <EmptyState icon={FolderOpen} title={query ? 'Nie znaleziono materiałów' : 'Zacznij od własnych materiałów'} text={query ? 'Spróbuj zmienić frazę wyszukiwania.' : 'Wklej notatki lub zaimportuj plik tekstowy albo PDF. Twoje pliki są przetwarzane lokalnie.'} />}
             <div className="add-material-grid" id="add-material"><div className="panel add-text-card"><div className="section-heading"><div><h2>Wklej tekst</h2><p>Notatki, fragment podręcznika lub własne streszczenie.</p></div><div className="add-card-icon mint"><FileText size={18} /></div></div><textarea ref={textInput} id="new-material-text" placeholder="Wklej lub wpisz tutaj materiał, z którego chcesz się uczyć..." /><div className="add-text-bottom"><input id="new-material-title" placeholder="Nazwa materiału" /><button className="button button-dark small" onClick={() => { const content = document.getElementById('new-material-text').value.trim(); const title = document.getElementById('new-material-title').value.trim() || 'Nowy materiał'; if (!content) { setToast('Wklej tekst, aby dodać materiał.'); return; } addMaterial({ id: makeId(), title, content, createdAt: new Date().toISOString(), kind: 'Tekst' }); document.getElementById('new-material-text').value = ''; document.getElementById('new-material-title').value = ''; }}><Plus size={15} /> Dodaj</button></div></div>
-              <div className="panel upload-card"><div className="section-heading"><div><h2>Importuj plik</h2><p>PDF, TXT, Markdown lub CSV.</p></div><div className="add-card-icon peach"><Upload size={18} /></div></div><button className="dropzone" onClick={() => fileInput.current?.click()}><div className="upload-round"><Upload size={19} /></div><strong>Wybierz plik lub przeciągnij go tutaj</strong><span>Pliki są odczytywane w przeglądarce — nie trafiają na serwer.</span><span className="file-types">PDF · TXT · MD · CSV</span></button><input ref={fileInput} type="file" accept=".pdf,.txt,.md,.csv,text/plain,text/markdown,text/csv,application/pdf" multiple hidden onChange={(event) => importFiles(event.target.files)} /></div></div>
+              <div className="panel upload-card">
+                <div className="section-heading"><div><h2>Importuj plik</h2><p>PDF, TXT, Markdown lub CSV.</p></div><div className="add-card-icon peach"><Upload size={18} /></div></div>
+                <button
+                  type="button"
+                  className="dropzone"
+                  onClick={() => fileInput.current?.click()}
+                  onDragOver={(event) => event.preventDefault()}
+                  onDrop={(event) => { event.preventDefault(); importFiles(event.dataTransfer.files); }}
+                >
+                  <div className="upload-round"><Upload size={19} /></div>
+                  <strong>Wybierz plik lub przeciągnij go tutaj</strong>
+                  <span>Pliki są odczytywane w przeglądarce — nie trafiają na serwer.</span>
+                  <span className="file-types">PDF · TXT · MD · CSV</span>
+                </button>
+                <input ref={fileInput} type="file" accept=".pdf,.txt,.md,.csv,text/plain,text/markdown,text/csv,application/pdf" multiple hidden onChange={(event) => importFiles(event.target.files)} />
+              </div>
+            </div>
             {activeMaterial && <section className="panel selected-material-panel"><div className="selected-material-top"><div><span className="eyebrow"><span className="eyebrow-line" /> WYBRANY MATERIAŁ</span><h2>{activeMaterial.title}</h2><p>{activeMaterial.content.length.toLocaleString('pl-PL')} znaków · {activeMaterial.kind}</p></div><button className="button button-outline small" onClick={() => exportWorkspace()}><ArrowDownToLine size={15} /> Eksportuj dane</button></div><div className="generation-actions"><button className="generation-button" onClick={() => generate('notes')} disabled={Boolean(generating)}><span className="gen-icon mint"><FileText size={18} /></span><span><strong>Stwórz notatki</strong><small>Syntetyczne, uporządkowane podsumowanie</small></span><span className="gen-go">{generating === 'notes' ? <span className="spinner" /> : <ArrowRight size={16} />}</span></button><button className="generation-button" onClick={() => generate('flashcards')} disabled={Boolean(generating)}><span className="gen-icon peach"><Layers3 size={18} /></span><span><strong>Stwórz fiszki</strong><small>Pytania i odpowiedzi do aktywnej nauki</small></span><span className="gen-go">{generating === 'flashcards' ? <span className="spinner" /> : <ArrowRight size={16} />}</span></button><button className="generation-button" onClick={() => generate('quiz')} disabled={Boolean(generating)}><span className="gen-icon lavender"><CircleHelp size={18} /></span><span><strong>Stwórz quiz</strong><small>Sprawdź, co już pamiętasz</small></span><span className="gen-go">{generating === 'quiz' ? <span className="spinner" /> : <ArrowRight size={16} />}</span></button></div>{generating && <div className="generation-progress" role="status" aria-live="polite"><span>Tworzenie {generating === 'notes' ? 'notatek' : generating === 'flashcards' ? 'fiszek' : 'quizu'}…</span><div className="generation-progress-track" role="progressbar" aria-label="Generowanie w toku"><span /></div></div>}{generationError && <div className="generation-error" role="alert"><span>{generationError}</span><button className="icon-button" aria-label="Zamknij komunikat o błędzie" onClick={() => setGenerationError('')}><X size={15} /></button></div>}<div className="inline-notice"><Sparkles size={16} /><span>{apiStatus.configured ? 'AI zostanie użyte tylko po kliknięciu jednej z akcji tworzenia.' : <>Generowanie wymaga klucza API. <button onClick={() => setPage('settings')}>Skonfiguruj AI w Ustawieniach</button></>}</span></div></section>}
           </section>}
 
           {page === 'notes' && <section><div className="page-title-row"><div><div className="eyebrow"><span className="eyebrow-line" /> TWOJA WIEDZA</div><h1>Twoje <span>notatki.</span></h1><p className="lead">Przeglądaj i poprawiaj notatki wygenerowane z materiałów.</p></div><div className="study-count"><NotebookPen size={17} /> {workspace.notes.length} notatek</div></div>{workspace.notes.length ? <div className="notes-list">{workspace.notes.map((note) => <article className="panel note-card" key={note.id}><div className="note-card-heading"><div><h2>{note.title}</h2><p>{workspace.materials.find((material) => material.id === note.materialId)?.title || 'Materiał źródłowy'} · {formatDate(note.createdAt)}</p></div><button className="button button-outline small" onClick={() => beginEditing(note, 'note')}><Pencil size={14} /> Edytuj notatkę</button></div><div className="note-content">{note.content}</div><SourceEvidence citations={note.citations} /></article>)}</div> : <div className="panel"><EmptyState icon={NotebookPen} title="Nie masz jeszcze notatek" text="Wybierz materiał, a asystent przygotuje zwięzłe podsumowanie." action="Przejdź do materiałów" onClick={() => setPage('materials')} /></div>}</section>}
 
-          {page === 'flashcards' && <section><div className="page-title-row"><div><div className="eyebrow"><span className="eyebrow-line" /> AKTYWNA NAUKA</div><h1>Powtórz <span>fiszki.</span></h1><p className="lead">Przypominaj sobie, zamiast tylko czytać.</p></div><div className="study-count"><Layers3 size={17} /> {dueCards.length} do powtórki</div></div>{currentCard ? <div className="practice-wrap"><div className="practice-meta"><span>{currentCard.materialId && workspace.materials.find((m) => m.id === currentCard.materialId)?.title || 'Twoja talia'}</span><span>{cardIndex + 1} / {dueCards.length} dziś</span></div><button className={`flashcard ${showAnswer ? 'flipped' : ''}`} onClick={() => setShowAnswer((visible) => !visible)}><span className="card-kicker">{showAnswer ? 'ODPOWIEDŹ' : 'PYTANIE'}</span><strong>{showAnswer ? currentCard.back : currentCard.front}</strong><span className="flip-hint"><ArrowDownToLine size={14} /> Kliknij, aby {showAnswer ? 'wrócić do pytania' : 'zobaczyć odpowiedź'}</span></button><SourceEvidence citation={currentCard.citation} /><div className="practice-controls">{showAnswer ? <><button className="button button-outline rating-again" onClick={() => reviewCard('again')}>Again <small>10 min</small></button><button className="button button-outline rating-good" onClick={() => reviewCard('good')}>Good <small>{currentCard.intervalDays ? `${Math.ceil(currentCard.intervalDays * (currentCard.ease || 2.5))} dni` : '1 dzień'}</small></button><button className="button button-dark rating-easy" onClick={() => reviewCard('easy')}>Easy <small>{Math.max(4, Math.ceil(Math.max(currentCard.intervalDays || 0, 1) * (currentCard.ease || 2.5) * 1.3))} dni</small></button></> : <><button className="button button-outline" onClick={() => beginEditing(currentCard, 'card')}><Pencil size={14} /> Edytuj</button><span className="rating-prompt">Odkryj odpowiedź, a potem oceń powtórkę.</span></>}</div></div> : workspace.cards.length ? <div className="panel"><EmptyState icon={Check} title="Wszystko na dziś!" text={nextCardDue ? `Następna powtórka: ${new Date(nextCardDue).toLocaleString('pl-PL', { dateStyle: 'medium', timeStyle: 'short' })}. Wróć, gdy fiszki będą gotowe.` : 'Wróć później, aby kontynuować powtórki.'} /></div> : <div className="panel"><EmptyState icon={Layers3} title="Twoja talia jest jeszcze pusta" text="Wybierz materiał i wygeneruj fiszki, aby rozpocząć naukę." action="Przejdź do materiałów" onClick={() => setPage('materials')} /></div>}</section>}
+          {page === 'flashcards' && <section>
+            <div className="page-title-row">
+              <div><div className="eyebrow"><span className="eyebrow-line" /> AKTYWNA NAUKA</div><h1>Powtórz <span>fiszki.</span></h1><p className="lead">Przypominaj sobie, zamiast tylko czytać.</p></div>
+              <div className="flashcards-heading-actions">
+                <div className="study-count"><Layers3 size={17} /> {dueCards.length} do powtórki</div>
+                <button className="button button-outline" type="button" onClick={() => { setQuizletImportOpen(true); setQuizletError(''); }}><Upload size={15} /> Importuj z Quizlet</button>
+              </div>
+            </div>
+            {currentCard ? <div className="practice-wrap"><div className="practice-meta"><span>{currentCard.materialId && workspace.materials.find((m) => m.id === currentCard.materialId)?.title || 'Twoja talia'}</span><span>{cardIndex + 1} / {dueCards.length} dziś</span></div><button className={`flashcard ${showAnswer ? 'flipped' : ''}`} onClick={() => setShowAnswer((visible) => !visible)}><span className="card-kicker">{showAnswer ? 'ODPOWIEDŹ' : 'PYTANIE'}</span><strong>{showAnswer ? currentCard.back : currentCard.front}</strong><span className="flip-hint"><ArrowDownToLine size={14} /> Kliknij, aby {showAnswer ? 'wrócić do pytania' : 'zobaczyć odpowiedź'}</span></button><SourceEvidence citation={currentCard.citation} /><div className="practice-controls">{showAnswer ? <><button className="button button-outline rating-again" onClick={() => reviewCard('again')}>Again <small>10 min</small></button><button className="button button-outline rating-good" onClick={() => reviewCard('good')}>Good <small>{currentCard.intervalDays ? `${Math.ceil(currentCard.intervalDays * (currentCard.ease || 2.5))} dni` : '1 dzień'}</small></button><button className="button button-dark rating-easy" onClick={() => reviewCard('easy')}>Easy <small>{Math.max(4, Math.ceil(Math.max(currentCard.intervalDays || 0, 1) * (currentCard.ease || 2.5) * 1.3))} dni</small></button></> : <><button className="button button-outline" onClick={() => beginEditing(currentCard, 'card')}><Pencil size={14} /> Edytuj</button><span className="rating-prompt">Odkryj odpowiedź, a potem oceń powtórkę.</span></>}</div></div> : workspace.cards.length ? <div className="panel"><EmptyState icon={Check} title="Wszystko na dziś!" text={nextCardDue ? `Następna powtórka: ${new Date(nextCardDue).toLocaleString('pl-PL', { dateStyle: 'medium', timeStyle: 'short' })}. Wróć, gdy fiszki będą gotowe.` : 'Wróć później, aby kontynuować powtórki.'} /></div> : <div className="panel"><EmptyState icon={Layers3} title="Twoja talia jest jeszcze pusta" text="Wybierz materiał i wygeneruj fiszki albo zaimportuj eksport z Quizlet." action="Przejdź do materiałów" onClick={() => setPage('materials')} /></div>}
+          </section>}
 
           {page === 'quiz' && <section><div className="page-title-row"><div><div className="eyebrow"><span className="eyebrow-line" /> SPRAWDŹ SIĘ</div><h1>Krótki <span>quiz.</span></h1><p className="lead">Bez presji — pomyłki też pomagają się uczyć.</p></div><div className="study-count"><CircleHelp size={17} /> {workspace.questions.length} pytań</div></div>{currentQuestion ? <div className="practice-wrap quiz-wrap"><div className="practice-meta"><span>PYTANIE {quizIndex + 1} / {workspace.questions.length}</span><span>Poprawne: {quizDone}</span></div><div className="quiz-card"><h2>{currentQuestion.question}</h2><div className="answer-list">{currentQuestion.options?.map((option, index) => <button key={index} disabled={selectedAnswer !== null} onClick={() => setSelectedAnswer(index)} className={`answer-option ${selectedAnswer === index ? (index === currentQuestion.answer ? 'correct' : 'incorrect') : selectedAnswer !== null && index === currentQuestion.answer ? 'correct' : ''}`}><span className="answer-letter">{String.fromCharCode(65 + index)}</span>{option}{selectedAnswer !== null && index === currentQuestion.answer && <Check size={17} className="answer-check" />}</button>)}</div><SourceEvidence citation={currentQuestion.citation} />{selectedAnswer !== null && <div className="quiz-explanation"><strong>{selectedAnswer === currentQuestion.answer ? 'Dobra odpowiedź!' : 'Tym razem nie.'}</strong> {currentQuestion.explanation}</div>}<div className="quiz-footer"><button className="button button-outline" onClick={() => beginEditing(currentQuestion, 'quiz')}><Pencil size={14} /> Edytuj pytanie</button><button className="button button-dark quiz-next" disabled={selectedAnswer === null} onClick={nextQuestion}>Następne pytanie <ArrowRight size={16} /></button></div></div></div> : <div className="panel"><EmptyState icon={CircleHelp} title="Quiz czeka na pytania" text="Wybierz materiał, a asystent przygotuje krótki quiz." action="Przejdź do materiałów" onClick={() => setPage('materials')} /></div>}</section>}
 
-          {page === 'settings' && <section><div className="page-title-row settings-title"><div><div className="eyebrow"><span className="eyebrow-line" /> TWOJE PREFERENCJE</div><h1>Ustawienia <span>AI.</span></h1><p className="lead">Połącz własny model i ucz się na swoich zasadach.</p></div></div><div className="settings-layout"><div className="panel settings-panel"><div className="settings-heading"><div className="settings-ai-icon"><Sparkles size={20} /></div><div><h2>Asystent AI</h2><p>OpenAI-compatible lub Google Gemini. AI działa tylko po kliknięciu generowania.</p></div><span className={`status-badge ${apiStatus.configured ? 'ready' : ''}`}><i /> {apiStatus.configured ? 'Połączono' : 'Niepołączono'}</span></div><form onSubmit={saveApiSettings}><label className="field-label" htmlFor="api-provider">Dostawca AI</label><select className="settings-input" id="api-provider" value={settingsProvider} onChange={changeProvider}><option value="openai-compatible">OpenAI-compatible</option><option value="gemini">Google Gemini</option></select><label className="field-label" htmlFor="api-key">Klucz API</label><div className="key-entry"><input id="api-key" type="password" autoComplete="new-password" placeholder={apiStatus.configured ? '••••••••••••••••  Klucz jest aktywny' : settingsProvider === 'gemini' ? 'Klucz z Google AI Studio' : 'sk-...'} value={settingsKey} onChange={(event) => setSettingsKey(event.target.value)} /><span className="key-lock"><Settings size={15} /></span></div><div className="field-help">Klucz nie jest zapisywany w przeglądarce ani na dysku.</div><label className="field-label" htmlFor="api-base">Adres API</label><input className="settings-input" id="api-base" type="url" value={settingsBase} onChange={(event) => setSettingsBase(event.target.value)} required /><label className="field-label" htmlFor="api-model">Model</label><input className="settings-input" id="api-model" value={settingsModel} onChange={(event) => setSettingsModel(event.target.value)} placeholder={settingsProvider === 'gemini' ? 'gemini-4-hydrogen' : 'gpt-4o-mini'} required /><div className="settings-actions"><button className="button button-dark" type="submit" disabled={settingsBusy || !settingsKey.trim()}>{settingsBusy ? <span className="spinner" /> : <Check size={16} />} Zapisz klucz</button>{apiStatus.configured && <button className="button button-outline" type="button" onClick={clearApiKey} disabled={settingsBusy}><X size={15} /> Usuń klucz</button>}</div>{settingsMessage && <div className={`form-message ${settingsMessage.includes('nie udało') || settingsMessage.includes('błąd') ? 'error' : ''}`}>{settingsMessage}</div>}</form></div><aside className="privacy-card"><div className="privacy-icon"><Settings size={17} /></div><h3>Twoje dane, Twoje zasady.</h3><p>Klucz API jest przechowywany wyłącznie w pamięci lokalnego serwera i znika po jego ponownym uruchomieniu. Nie trafia do localStorage ani plików.</p><p>AI wywołujemy tylko przy tworzeniu notatek, fiszek lub quizu. Import, edycja, wyszukiwanie, powtórki, sprawdzanie odpowiedzi i eksport działają lokalnie.</p><div className="privacy-divider" /><div className="privacy-line"><Check size={15} /> Materiały zostają w tej przeglądarce</div><div className="privacy-line"><Check size={15} /> Pliki są przetwarzane lokalnie</div><div className="privacy-line"><Check size={15} /> Brak klucza? Możesz dodawać treści ręcznie</div><div className="local-only-label"><span className="connection-dot online" /> Uruchomiono tylko na tym urządzeniu</div></aside></div><section className="panel export-panel"><div className="export-icon"><ArrowDownToLine size={18} /></div><div><h3>Eksport i kopia zapasowa</h3><p>Pobierz swoje materiały, notatki, fiszki i pytania jako plik JSON.</p></div><button className="button button-outline" onClick={exportWorkspace}>Eksportuj dane <ArrowDownToLine size={15} /></button></section></section>}
+          {page === 'settings' && <section>
+            <div className="page-title-row settings-title">
+              <div>
+                <div className="eyebrow"><span className="eyebrow-line" /> TWOJE PREFERENCJE</div>
+                <h1>Ustawienia <span>AI.</span></h1>
+                <p className="lead">Połącz własny model i ucz się na swoich zasadach.</p>
+              </div>
+            </div>
+            <div className="settings-layout">
+              <div className="panel settings-panel">
+                <div className="settings-heading">
+                  <div className="settings-ai-icon"><Sparkles size={20} /></div>
+                  <div>
+                    <h2>Asystent AI</h2>
+                    <p>OpenAI-compatible lub Google Gemini. AI działa tylko po kliknięciu generowania.</p>
+                  </div>
+                  <span className={`status-badge ${apiStatus.configured ? 'ready' : ''}`}><i /> {apiStatus.configured ? 'Połączono' : 'Niepołączono'}</span>
+                </div>
+                <form onSubmit={saveApiSettings}>
+                  <label className="field-label" htmlFor="api-provider">Dostawca AI</label>
+                  <select className="settings-input" id="api-provider" value={settingsProvider} onChange={changeProvider}>
+                    <option value="openai-compatible">OpenAI-compatible</option>
+                    <option value="gemini">Google Gemini</option>
+                  </select>
+                  <label className="field-label" htmlFor="api-key">Klucz API</label>
+                  <div className="key-entry">
+                    <input
+                      id="api-key"
+                      type="password"
+                      autoComplete="new-password"
+                      placeholder={apiStatus.configured ? '••••••••••••••••  Klucz jest aktywny' : settingsProvider === 'gemini' ? 'Klucz z Google AI Studio' : 'sk-...'}
+                      value={settingsKey}
+                      onChange={(event) => setSettingsKey(event.target.value)}
+                    />
+                    <span className="key-lock"><Settings size={15} /></span>
+                  </div>
+                  <div className="field-help">
+                    {canReuseApiKey ? 'Pozostaw puste, aby zachować aktywny klucz.' : 'Klucz nie jest zapisywany w przeglądarce ani na dysku.'}
+                  </div>
+                  <label className="field-label" htmlFor="api-base">Adres API</label>
+                  <input className="settings-input" id="api-base" type="url" value={settingsBase} onChange={(event) => setSettingsBase(event.target.value)} required />
+                  <label className="field-label" htmlFor="api-model">Model</label>
+                  <input className="settings-input" id="api-model" value={settingsModel} onChange={(event) => setSettingsModel(event.target.value)} placeholder={settingsProvider === 'gemini' ? 'gemini-4-hydrogen' : 'gpt-4o-mini'} required />
+                  <div className="settings-actions">
+                    <button className="button button-dark" type="submit" disabled={settingsBusy || (!settingsKey.trim() && !canReuseApiKey)}>
+                      {settingsBusy ? <span className="spinner" /> : <Check size={16} />} Zapisz ustawienia
+                    </button>
+                    {apiStatus.configured && <button className="button button-outline" type="button" onClick={clearApiKey} disabled={settingsBusy}><X size={15} /> Usuń klucz</button>}
+                  </div>
+                  {settingsMessage && <div className={`form-message ${settingsMessage.includes('nie udało') || settingsMessage.includes('błąd') ? 'error' : ''}`}>{settingsMessage}</div>}
+                </form>
+              </div>
+              <aside className="privacy-card">
+                <div className="privacy-icon"><Settings size={17} /></div>
+                <h3>Twoje dane, Twoje zasady.</h3>
+                <p>Klucz API jest przechowywany wyłącznie w pamięci lokalnego serwera i znika po jego ponownym uruchomieniu. Nie trafia do localStorage ani plików.</p>
+                <p>AI wywołujemy tylko przy tworzeniu notatek, fiszek lub quizu. Import, edycja, wyszukiwanie, powtórki, sprawdzanie odpowiedzi i eksport działają lokalnie.</p>
+                <div className="privacy-divider" />
+                <div className="privacy-line"><Check size={15} /> Materiały zostają w tej przeglądarce</div>
+                <div className="privacy-line"><Check size={15} /> Pliki są przetwarzane lokalnie</div>
+                <div className="privacy-line"><Check size={15} /> Brak klucza? Możesz dodawać treści ręcznie</div>
+                <div className="local-only-label"><span className="connection-dot online" /> Uruchomiono tylko na tym urządzeniu</div>
+              </aside>
+            </div>
+            <section className="panel export-panel">
+              <div className="export-icon"><ArrowDownToLine size={18} /></div>
+              <div>
+                <h3>Eksport i kopia zapasowa</h3>
+                <p>Pobierz swoje materiały, notatki, fiszki i pytania jako plik JSON.</p>
+              </div>
+              <button className="button button-outline" type="button" onClick={exportWorkspace}>Eksportuj dane <ArrowDownToLine size={15} /></button>
+            </section>
+          </section>}
         </div>
         <footer className="footer"><span>openstudy</span><span>Dane lokalne · AI na żądanie</span><button onClick={() => setPage('settings')}>Prywatność i ustawienia</button></footer>
       </main>
+      {quizletImportOpen && <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setQuizletImportOpen(false); }}><section className="edit-modal quizlet-import-modal" role="dialog" aria-modal="true" aria-labelledby="quizlet-import-title"><div className="edit-modal-heading"><div><div className="eyebrow"><span className="eyebrow-line" /> IMPORT FISZEK</div><h2 id="quizlet-import-title">Importuj z Quizlet</h2></div><button className="icon-button" type="button" onClick={() => setQuizletImportOpen(false)} aria-label="Zamknij"><X size={18} /></button></div><form className="editor-form" onSubmit={importQuizletCards}><p className="quizlet-import-help">W Quizlet wybierz eksport z tabulatorem między pojęciem a definicją i nowym wierszem między fiszkami. Wklej tekst albo wczytaj plik TXT, TSV lub CSV.</p><label className="field-label" htmlFor="quizlet-export">Eksport zestawu</label><textarea id="quizlet-export" className="editor-textarea quizlet-import-textarea" value={quizletText} onChange={(event) => { setQuizletText(event.target.value); setQuizletError(''); }} placeholder={'Pojęcie\\tDefinicja\\nmitochondrium\\tprodukuje energię'} /><div className="quizlet-import-file"><button className="button button-outline small" type="button" onClick={() => quizletFileInput.current?.click()}><Upload size={15} /> Wczytaj plik</button><span>Obsługiwane: TXT, TSV, CSV (maks. 2 MB)</span><input ref={quizletFileInput} type="file" accept=".txt,.tsv,.csv,text/plain,text/csv,text/tab-separated-values" hidden onChange={loadQuizletFile} /></div>{quizletError && <div className="form-message error" role="alert">{quizletError}</div>}<div className="edit-modal-actions"><button className="button button-outline" type="button" onClick={() => setQuizletImportOpen(false)}>Anuluj</button><button className="button button-dark" type="submit"><Check size={15} /> Importuj fiszki</button></div></form></section></div>}
       {editingItem && <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setEditingItem(null); }}><section className="edit-modal" role="dialog" aria-modal="true" aria-labelledby="edit-title"><div className="edit-modal-heading"><div><div className="eyebrow"><span className="eyebrow-line" /> TWOJE MATERIAŁY</div><h2 id="edit-title">{editingItem.kind === 'note' ? 'Edytuj notatkę' : editingItem.kind === 'card' ? 'Edytuj fiszkę' : 'Edytuj pytanie'}</h2></div><button className="icon-button" onClick={() => setEditingItem(null)} type="button" aria-label="Zamknij"><X size={18} /></button></div><form className="editor-form" onSubmit={saveEdit}>{editingItem.kind === 'note' ? <><label className="field-label" htmlFor="edit-title-field">Tytuł</label><input id="edit-title-field" className="settings-input" value={editForm.title || ''} onChange={(event) => setEditForm({ ...editForm, title: event.target.value })} required /><label className="field-label" htmlFor="edit-content-field">Treść notatki</label><textarea id="edit-content-field" className="editor-textarea" value={editForm.content || ''} onChange={(event) => setEditForm({ ...editForm, content: event.target.value })} required /></> : editingItem.kind === 'card' ? <><label className="field-label" htmlFor="edit-front">Pytanie</label><textarea id="edit-front" className="editor-textarea compact" value={editForm.front || ''} onChange={(event) => setEditForm({ ...editForm, front: event.target.value })} required /><label className="field-label" htmlFor="edit-back">Odpowiedź</label><textarea id="edit-back" className="editor-textarea compact" value={editForm.back || ''} onChange={(event) => setEditForm({ ...editForm, back: event.target.value })} required /></> : <><label className="field-label" htmlFor="edit-question">Pytanie</label><textarea id="edit-question" className="editor-textarea compact" value={editForm.question || ''} onChange={(event) => setEditForm({ ...editForm, question: event.target.value })} required />{(editForm.options || []).map((option, index) => <div key={index}><label className="field-label" htmlFor={`edit-option-${index}`}>Odpowiedź {String.fromCharCode(65 + index)}</label><input id={`edit-option-${index}`} className="settings-input" value={option} onChange={(event) => setEditForm((old) => ({ ...old, options: old.options.map((value, optionIndex) => optionIndex === index ? event.target.value : value) }))} required /></div>)}<label className="field-label" htmlFor="edit-answer">Poprawna odpowiedź</label><select id="edit-answer" className="settings-input" value={editForm.answer ?? 0} onChange={(event) => setEditForm({ ...editForm, answer: Number(event.target.value) })}>{(editForm.options || []).map((_, index) => <option key={index} value={index}>{String.fromCharCode(65 + index)}</option>)}</select><label className="field-label" htmlFor="edit-explanation">Wyjaśnienie</label><textarea id="edit-explanation" className="editor-textarea compact" value={editForm.explanation || ''} onChange={(event) => setEditForm({ ...editForm, explanation: event.target.value })} /></>}{editingItem.item.citations?.length > 0 && <SourceEvidence citations={editingItem.item.citations} />}{editingItem.item.citation && <SourceEvidence citation={editingItem.item.citation} />}<div className="edit-modal-actions"><button className="button button-outline" type="button" onClick={() => setEditingItem(null)}>Anuluj</button><button className="button button-dark" type="submit"><Check size={15} /> Zapisz zmiany</button></div></form></section></div>}
       {toast && <div className="toast"><span className="toast-check"><Check size={15} /></span>{toast}<button onClick={() => setToast('')} aria-label="Zamknij"><X size={16} /></button></div>}
     </div>

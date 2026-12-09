@@ -1131,6 +1131,33 @@ button:disabled {
   margin-bottom: 2px;
 }
 
+.flashcards-heading-actions {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin-bottom: 2px;
+}
+
+.quizlet-import-help {
+  margin: 0 0 4px;
+  color: var(--text-secondary);
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.quizlet-import-textarea {
+  min-height: 180px;
+}
+
+.quizlet-import-file {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 12px;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
 .library-toolbar {
   display: flex;
   gap: 10px;
@@ -2025,6 +2052,13 @@ textarea::placeholder {
   color: var(--text-secondary);
   border-top: 1px solid var(--divider);
   font-size: 11px;
+}
+
+.flashcards-heading-actions {
+  width: 100%;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  margin-bottom: 0;
 }
 
 .export-panel {

@@ -52,7 +52,9 @@ after(async () => {
 
 test('Gemini uses the native API and OpenAI-compatible settings remain supported', async () => {
   const statusResponse = await fetch(`${appUrl}/api/status`);
-  assert.equal((await statusResponse.json()).provider, 'openai-compatible');
+  const initialStatus = await statusResponse.json();
+  assert.equal(initialStatus.provider, 'openai-compatible');
+  assert.equal(initialStatus.canReuseKey, true);
   assert.equal(upstreamRequests.length, 0);
 
   const geminiConfigResponse = await fetch(`${appUrl}/api/config`, {
@@ -88,13 +90,35 @@ test('Gemini uses the native API and OpenAI-compatible settings remain supported
   assert.match(geminiRequest.body.systemInstruction.parts[0].text, /Respond in Polish/);
   assert.match(geminiRequest.body.contents[0].parts[0].text, /Parowanie przenosi/);
 
+  const updateConfigResponse = await fetch(`${appUrl}/api/config`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      key: '',
+      provider: 'gemini',
+      baseUrl: `${upstreamUrl}/v1beta`,
+      model: 'gemini-test',
+    }),
+  });
+  const updatedConfig = await updateConfigResponse.json();
+  assert.equal(updatedConfig.configured, true);
+  assert.equal(JSON.stringify(updatedConfig).includes('gemini-test-secret'), false);
+
+  const generateAfterUpdate = await fetch(`${appUrl}/api/generate`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ type: 'notes', source: 'Parowanie przenosi wodę do atmosfery.' }),
+  });
+  assert.equal(generateAfterUpdate.status, 200);
+  assert.equal(upstreamRequests.at(-1).headers['x-goog-api-key'], 'gemini-test-secret');
+
   const unsupportedResponse = await fetch(`${appUrl}/api/generate`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ type: 'translate', source: 'Treść materiału.' }),
   });
   assert.equal(unsupportedResponse.status, 400);
-  assert.equal(upstreamRequests.length, 1);
+  assert.equal(upstreamRequests.length, 2);
 
   const openAiConfigResponse = await fetch(`${appUrl}/api/config`, {
     method: 'POST',
