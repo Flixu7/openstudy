@@ -804,10 +804,6 @@ button:disabled {
   color: var(--accent-hover);
 }
 
-.recent-panel {
-  min-height: 204px;
-}
-
 .activity-list {
   margin-top: 13px;
 }
